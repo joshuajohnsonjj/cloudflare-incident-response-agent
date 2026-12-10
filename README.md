@@ -27,6 +27,7 @@ This is an MVP that demonstrates the flow end to end. It is not a production sys
 - [HTTP endpoints](#http-endpoints)
 - [Deployment](#deployment)
 - [Design notes and gotchas](#design-notes-and-gotchas)
+- [Reliability and security](#reliability-and-security)
 - [Limitations](#limitations)
 
 ## Architecture
@@ -413,10 +414,54 @@ Configuration notes:
 - **Report persistence.** The report lives in agent state only; it is not stored in the incident row. Starting a new investigation in the same session replaces it.
 - **Stale browser state.** The UI tolerates saved state from older builds (for example similar incidents without a `description`).
 
+## Reliability and security
+
+### Rate limiting and message size
+- **Per-IP rate limits** use Cloudflare's Rate Limiting binding (`ratelimits` in `wrangler.jsonc`), keyed on `CF-Connecting-IP`:
+
+  | Binding | Applies to | Limit |
+  |---|---|---|
+  | `CONNECT_LIMITER` | `/agents/*` (chat connections and requests) | 30 per 60s |
+  | `CHAT_LIMITER` | each chat message (checked in the agent before any model call) | 20 per 60s |
+  | `MOCK_LIMITER` | `/mock/*` | 60 per 60s |
+
+  Over the limit, HTTP routes return `429` with a JSON body and `Retry-After`. Chat messages travel over the WebSocket, so the same condition arrives as an error message in the chat UI.
+- **Message size cap: 8 KB** (bytes, not characters). An oversized message is rejected with a clear error, replaced with a placeholder in the stored transcript, and never sent to a model. The UI shows a byte counter and disables Send over the limit.
+- The binding is approximate and counts per Cloudflare location, so it reduces abuse but is not a strict global cap. In a live test, a burst of 250 requests over one keep-alive connection was limited after about 60, while 300 requests spread over 30 parallel connections were not blocked at all. Treat it as a speed bump; a strict limit would need a Durable Object counter. It fails open: if the binding is missing or errors, requests are allowed. Internal calls (the workflow's service-binding requests) and local dev carry no client IP and are not limited.
+- Tune the numbers in `wrangler.jsonc` (`period` must be 10 or 60). Invoking the limiter in `wrangler dev` is not guaranteed to enforce; the unit tests use a stub limiter.
+
+### Error handling
+- All Workers AI calls go through `src/ai.ts`: a timeout per attempt (classify 20s, report 25s, embeddings 15s), retries with exponential backoff and jitter on transient errors (timeouts, 429, 5xx), and no retry for invalid requests.
+- **Streaming chat:** opening the stream and the first token are retried (nothing has been shown yet). After that, an idle timeout watches for stalls. If the stream breaks mid-reply, the text already shown is kept and an "interrupted" note is appended.
+- **Workflow steps** each have their own retry, exponential backoff and timeout (`STEP_POLICY` in `src/workflows/investigation.ts`). The report step falls back to a plain evidence listing if the model fails or returns a malformed report, so an investigation always finishes.
+- **Messages:** users see short, specific messages ("The AI model took too long to respond", "Message too large", "Rate limit exceeded"). Raw errors and stack traces stay in the logs.
+
+### Prompt-injection mitigations
+Pasted logs and code, and incident notes stored by earlier sessions, are untrusted. `src/prompt-safety.ts`:
+- strips control and bidi characters, caps lengths, and neutralizes anything that looks like our own delimiters;
+- wraps untrusted text in `<untrusted_...>` blocks in every prompt (classifier, chat, report), with system-prompt rules to treat it as data;
+- validates model output: the classification is schema-checked against an allowlist, and the report must have the required sections, is length-capped, and has images and raw HTML removed (so injected text cannot make the UI load a URL). Otherwise the deterministic evidence report is used;
+- logs a warning when the input matches common injection phrases (a heuristic only).
+
+This is mitigation, not a guarantee: no prompt can make an LLM immune. The model has no tools and cannot take actions, so the worst case is misleading text, not side effects.
+
+### Security audit
+Fixed:
+- **Stored prompt injection.** Free text saved to the shared incident history (description, root cause, resolution) is cleaned and length-capped on write, and delimited as untrusted data when it is read back into a prompt.
+- **Anyone could resolve any incident.** Incident ids are visible to every session via the "similar incidents" list. Each incident now records the session that created it, and only that session can resolve it. Callable arguments are validated at runtime. Existing incidents with no recorded owner cannot be modified (use `POST /admin/history/reset` to clear them).
+
+Known limitations (not fixed yet):
+- **No WebSocket `Origin` check.** A malicious web page could open a socket to the deployed Worker from a visitor's browser (cross-site WebSocket hijacking) and drive their session.
+- **Session names are client-chosen and guessable.** The session name is the Durable Object id. Anyone who learns it can attach to that session, and the incident ownership check is only as strong as that name.
+- **The workflow's health-check base URL** comes from the connection's request origin when `MOCK_BASE_URL` is unset. Deployed, calls go through the `SELF` service binding; the plain-`fetch` fallback could be pointed elsewhere.
+- **No authentication on chat or `/mock/*`.** Anyone with the URL can use the app and your Workers AI quota; the rate limits only slow them down.
+- **Rate limits are approximate** (per location, eventually consistent) and keyed on IP, which is shared behind NAT or proxies and easy to rotate. Cloudflare recommends stable identifiers where available.
+- **Remaining hardening not done:** security headers on responses, CORS policy on `/mock/*`, a dependency audit (`npm audit`) in CI, admin token rotation, and a cap on concurrent investigations per session.
+
 ## Limitations
 
 - **Mock data.** Service health is static JSON, and the runbooks and seed incidents are invented. Nothing connects to real monitoring.
-- **Limited auth.** Only `/admin/*` is protected. The chat agent and `/mock/*` routes are open, so anyone with the URL can start investigations and use your Workers AI quota. There is no user identity, multi-tenant isolation or rate limiting.
+- **Limited auth.** Only `/admin/*` is protected. The chat agent and `/mock/*` routes are public (with per-IP rate limits), so anyone with the URL can start investigations and use your Workers AI quota. There is no user identity or multi-tenant isolation. See [Reliability and security](#reliability-and-security).
 - **Classifier accuracy.** Llama 3.3 sometimes picks `application` where `deploy` fits, or misses a secondary service. The `isIncident` flag and the fallback keep the flow working, but categories are not authoritative.
 - **Simple similarity.** Precedent matching uses service overlap, category and recency, not embeddings.
 - **Suggestions only.** The agent recommends actions and never runs them.

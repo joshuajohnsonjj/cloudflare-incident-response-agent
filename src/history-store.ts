@@ -33,12 +33,13 @@ export class IncidentHistory extends DurableObject<Env> {
 		});
 	}
 
-	save(inc: { id: string; description: string; category: string; severity: string; services: string[] }): void {
+	save(inc: { id: string; owner: string; description: string; category: string; severity: string; services: string[] }): void {
 		saveIncident(this.db, inc);
 	}
 
-	resolve(id: string, rootCause: string, resolution: string, outcome: Exclude<Outcome, "open">): boolean {
-		return resolveIncident(this.db, id, { rootCause, resolution, outcome });
+	/** `owner` is the chat session that recorded the incident; anyone else gets false. */
+	resolve(id: string, owner: string, rootCause: string, resolution: string, outcome: Exclude<Outcome, "open">): boolean {
+		return resolveIncident(this.db, id, owner, { rootCause, resolution, outcome });
 	}
 
 	similar(q: SimilarQuery): SimilarIncident[] {

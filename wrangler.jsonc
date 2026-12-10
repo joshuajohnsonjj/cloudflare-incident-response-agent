@@ -33,6 +33,12 @@
 	"vectorize": [{ "binding": "RUNBOOKS", "index_name": "incident-runbooks", "remote": true }],
 	// Optional: set vars.MOCK_BASE_URL to force the base URL the workflow uses for /mock/*.
 	// By default it uses the origin the engineer connected through.
+	// Per-IP abuse limits (Rate Limiting binding; period must be 10 or 60 seconds; counts are approximate and per location)
+	"ratelimits": [
+		{ "name": "CONNECT_LIMITER", "namespace_id": "1001", "simple": { "limit": 30, "period": 60 } },
+		{ "name": "CHAT_LIMITER", "namespace_id": "1002", "simple": { "limit": 20, "period": 60 } },
+		{ "name": "MOCK_LIMITER", "namespace_id": "1003", "simple": { "limit": 60, "period": 60 } }
+	],
 	"observability": { "enabled": true },
 	"upload_source_maps": true
 }

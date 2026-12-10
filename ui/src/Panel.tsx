@@ -132,7 +132,7 @@ export function InvestigationPanel({
 					<h3>Report</h3>
 					<div className="report">
 						<Suspense fallback={<p className="step-detail">Loading report…</p>}>
-							<Markdown>{report}</Markdown>
+							<Markdown disallowedElements={["img"]} unwrapDisallowed>{report}</Markdown>
 						</Suspense>
 					</div>
 				</section>

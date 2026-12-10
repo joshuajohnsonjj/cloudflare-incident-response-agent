@@ -77,3 +77,11 @@ Result: `/admin/*` requires `Authorization: Bearer <ADMIN_TOKEN>` (constant-time
 > Yes, add it (an authenticated route to clear the leftover smoke-test incidents from the deployed history)
 
 Result: `POST /admin/history/reset` (bearer-token protected) deletes all incidents and restores the 10 seed incidents; `IncidentHistory.reset()` plus `resetHistory()` in `src/history.ts`; store and auth tests; README endpoint table updated.
+
+## 13. Rate limiting, resilience, prompt-injection protection, security audit
+
+> For our public (chat and investigation) endpoints add per-IP rate limiting on Cloudflare's Rate Limiting binding, cap message size at 8KB, and return 429 with a clear message. Add error handling such as reasonable timeouts on AI model calls, stream interruption handling, reasonable retries, and useful error messages on failures. Steps in the workflow should have retry and backoff logic. We need some prompt injection protection on raw code that may be inserted into the prompt. Furthermore do a basic security audit to identify any glaring vulnerabilities. Get back to me with a plan for these 3 areas before proceeding.
+
+> Continue with the proposed order of work. For audit fixes just fix prompt injection and audit items 1 & 2. The remainder just note in the README as known limitations for now.
+
+Result: plan reviewed first, then implemented. `src/ai.ts` (timeouts, retries with backoff, safe error messages), stream interruption handling and per-step workflow policies, `src/limits.ts` plus `ratelimits` bindings (per-IP 429s on `/agents/*` and `/mock/*`, per-message limit and 8 KB cap in the agent, UI error banner and byte counter), `src/prompt-safety.ts` (sanitizing, untrusted delimiters, report validation), incident ownership and input cleaning for the shared history. Remaining audit findings are documented as known limitations in the README.

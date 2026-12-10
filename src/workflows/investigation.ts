@@ -1,6 +1,7 @@
 import { AgentWorkflow } from "agents/workflows";
 import type { AgentWorkflowEvent, AgentWorkflowStep } from "agents/workflows";
 import type { TriageAgent } from "../agent";
+import { publicErrorMessage } from "../ai";
 import { KNOWN_SERVICES, classifyIncident } from "../classify";
 import { fallbackReport, generateReport } from "../report";
 import { historyStore } from "../history-store";
@@ -15,7 +16,17 @@ import type {
 } from "../types";
 
 const STEP_NAMES: InvestigationStep["name"][] = ["classify", "runbooks", "health", "history", "synthesize"];
-const RETRY = { retries: { limit: 2, delay: "2 seconds", backoff: "exponential" }, timeout: "60 seconds" } as const;
+/**
+ * Per-step retry/backoff/timeout policy. Delays grow exponentially (delay, 2x, 4x...); the timeout applies per attempt.
+ * Model-backed steps get more patience than the cheap local ones.
+ */
+export const STEP_POLICY = {
+	classify: { retries: { limit: 3, delay: "2 seconds", backoff: "exponential" }, timeout: "45 seconds" },
+	runbooks: { retries: { limit: 3, delay: "2 seconds", backoff: "exponential" }, timeout: "30 seconds" },
+	health: { retries: { limit: 2, delay: "1 second", backoff: "exponential" }, timeout: "20 seconds" },
+	history: { retries: { limit: 2, delay: "1 second", backoff: "exponential" }, timeout: "15 seconds" },
+	synthesize: { retries: { limit: 2, delay: "3 seconds", backoff: "exponential" }, timeout: "60 seconds" },
+} as const;
 
 export class InvestigationWorkflow extends AgentWorkflow<TriageAgent, InvestigationParams> {
 	async run(event: AgentWorkflowEvent<InvestigationParams>, step: AgentWorkflowStep) {
@@ -35,13 +46,13 @@ export class InvestigationWorkflow extends AgentWorkflow<TriageAgent, Investigat
 		try {
 			// 1. classify
 			await mark("classify", "running");
-			const classification = await step.do("classify", RETRY, async () => preClassified ?? (await classifyIncident(this.env.AI, description)));
+			const classification = await step.do("classify", STEP_POLICY.classify, async () => preClassified ?? (await classifyIncident(this.env.AI, description)));
 			await mark("classify", "done", `${classification.category} · ${classification.severity}`);
 
 			// 2. runbooks (Vectorize)
 			current = "runbooks";
 			await mark("runbooks", "running");
-			const runbooks = await step.do("runbooks", RETRY, async (): Promise<RunbookMatch[]> => {
+			const runbooks = await step.do("runbooks", STEP_POLICY.runbooks, async (): Promise<RunbookMatch[]> => {
 				if (!this.env.RUNBOOKS) {
 					console.warn("RUNBOOKS binding missing; skipping runbook search");
 					return [];
@@ -54,7 +65,7 @@ export class InvestigationWorkflow extends AgentWorkflow<TriageAgent, Investigat
 			// 3. service health (mock endpoints over HTTP)
 			current = "health";
 			await mark("health", "running");
-			const health = await step.do("health", async (): Promise<HealthResult[]> => {
+			const health = await step.do("health", STEP_POLICY.health, async (): Promise<HealthResult[]> => {
 				// Explicit override first, then the origin the user connected through, then local dev.
 				const base = (this.env as { MOCK_BASE_URL?: string }).MOCK_BASE_URL ?? event.payload.origin ?? "http://localhost:8787";
 				const names = classification.services.length > 0 ? classification.services : [...KNOWN_SERVICES];
@@ -78,7 +89,7 @@ export class InvestigationWorkflow extends AgentWorkflow<TriageAgent, Investigat
 			// 4. similar past incidents (agent SQL via RPC)
 			current = "history";
 			await mark("history", "running");
-			const similar = await step.do("history", async (): Promise<SimilarSummary[]> => {
+			const similar = await step.do("history", STEP_POLICY.history, async (): Promise<SimilarSummary[]> => {
 				const rows = await historyStore(this.env).similar({ category: classification.category, services: classification.services, limit: 3 });
 				return rows.map((i) => ({
 					id: i.id,
@@ -98,7 +109,7 @@ export class InvestigationWorkflow extends AgentWorkflow<TriageAgent, Investigat
 			current = "synthesize";
 			await mark("synthesize", "running");
 			const all: Evidence = { runbooks, health, similar };
-			const report = await step.do("synthesize", RETRY, async () => {
+			const report = await step.do("synthesize", STEP_POLICY.synthesize, async () => {
 				try {
 					return await generateReport(this.env.AI, description, classification, all);
 				} catch (e) {
@@ -111,7 +122,9 @@ export class InvestigationWorkflow extends AgentWorkflow<TriageAgent, Investigat
 			await step.reportComplete({ report });
 			return { report };
 		} catch (e) {
-			const message = e instanceof Error ? e.message : String(e);
+			// Full error stays in the logs; the UI gets a safe, readable message.
+			console.error(`investigation failed at step "${current}"`, e);
+			const message = `Step "${current}" failed after retries: ${publicErrorMessage(e)}`;
 			await mark(current, "error", message);
 			await step.reportError(message);
 			throw e;

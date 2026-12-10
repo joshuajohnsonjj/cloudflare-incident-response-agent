@@ -1,4 +1,5 @@
 import type { Classification } from "./classify";
+import { MAX_FIELD_CHARS, sanitizeText } from "./prompt-safety";
 
 /** Minimal shape of Agent's `this.sql` tagged template, so this module stays testable. */
 export type SqlTag = <T = Record<string, string | number | boolean | null>>(
@@ -119,6 +120,8 @@ export const SEED_INCIDENTS: SeedIncident[] = [
 	},
 ];
 
+export const MAX_DESCRIPTION_CHARS = 2000;
+
 export function ensureSchema(sql: SqlTag): void {
 	sql`CREATE TABLE IF NOT EXISTS incidents (
 		id TEXT PRIMARY KEY,
@@ -131,6 +134,10 @@ export function ensureSchema(sql: SqlTag): void {
 		resolution TEXT,
 		outcome TEXT NOT NULL DEFAULT 'open'
 	)`;
+	// Added after the first deploy: which chat session recorded the incident (only that session may resolve it).
+	// Existing rows get NULL, which matches no session, so legacy rows can no longer be modified.
+	const cols = sql<{ name: string }>`PRAGMA table_info(incidents)`;
+	if (!cols.some((c) => c.name === "owner")) sql`ALTER TABLE incidents ADD COLUMN owner TEXT`;
 }
 
 export function seedIfEmpty(sql: SqlTag, now = Date.now()): number {
@@ -153,21 +160,24 @@ export function resetHistory(sql: SqlTag, now = Date.now()): { removed: number; 
 
 export function saveIncident(
 	sql: SqlTag,
-	inc: { id: string; description: string; category: string; severity: string; services: string[]; createdAt?: number },
+	inc: { id: string; owner: string; description: string; category: string; severity: string; services: string[]; createdAt?: number },
 ): void {
-	sql`INSERT OR REPLACE INTO incidents (id, created_at, description, category, severity, services, root_cause, resolution, outcome)
-		VALUES (${inc.id}, ${inc.createdAt ?? Date.now()}, ${inc.description}, ${inc.category}, ${inc.severity},
-			${JSON.stringify(inc.services)}, NULL, NULL, 'open')`;
+	// Stored text is later fed to other sessions' prompts: clean and cap it on the way in (and it is delimited as untrusted data on the way out).
+	sql`INSERT OR REPLACE INTO incidents (id, created_at, description, category, severity, services, root_cause, resolution, outcome, owner)
+		VALUES (${inc.id}, ${inc.createdAt ?? Date.now()}, ${sanitizeText(inc.description, MAX_DESCRIPTION_CHARS)}, ${inc.category}, ${inc.severity},
+			${JSON.stringify(inc.services)}, NULL, NULL, 'open', ${inc.owner})`;
 }
 
 export function resolveIncident(
 	sql: SqlTag,
 	id: string,
+	owner: string,
 	r: { rootCause: string; resolution: string; outcome: Exclude<Outcome, "open"> },
 ): boolean {
-	const existing = sql<{ id: string }>`SELECT id FROM incidents WHERE id = ${id}`;
+	// Only the session that recorded an incident may resolve it. Unknown id and wrong owner look the same to the caller.
+	const existing = sql<{ id: string }>`SELECT id FROM incidents WHERE id = ${id} AND owner = ${owner}`;
 	if (existing.length === 0) return false;
-	sql`UPDATE incidents SET root_cause = ${r.rootCause}, resolution = ${r.resolution}, outcome = ${r.outcome} WHERE id = ${id}`;
+	sql`UPDATE incidents SET root_cause = ${sanitizeText(r.rootCause, MAX_FIELD_CHARS)}, resolution = ${sanitizeText(r.resolution, MAX_FIELD_CHARS)}, outcome = ${r.outcome} WHERE id = ${id} AND owner = ${owner}`;
 	return true;
 }
 

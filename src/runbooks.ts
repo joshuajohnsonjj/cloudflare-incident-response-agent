@@ -1,3 +1,4 @@
+import { runAi } from "./ai";
 import { RUNBOOK_DATA } from "./runbooks-data";
 
 export const EMBED_MODEL = "@cf/baai/bge-base-en-v1.5";
@@ -19,7 +20,7 @@ export interface RunbookMatch {
 export const RUNBOOKS: Runbook[] = RUNBOOK_DATA.map((r) => ({ ...r, tags: [...r.tags] }));
 
 export async function embedTexts(ai: Ai, texts: string[]): Promise<number[][]> {
-	const res = (await ai.run(EMBED_MODEL as keyof AiModels, { text: texts } as never)) as { data?: number[][] };
+	const res = await runAi<{ data?: number[][] }>(ai, EMBED_MODEL, { text: texts }, { label: "embed", timeoutMs: 15_000, retries: 2 });
 	if (!res.data || res.data.length !== texts.length) throw new Error("embedding failed");
 	return res.data;
 }

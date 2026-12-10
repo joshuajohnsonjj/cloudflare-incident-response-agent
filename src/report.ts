@@ -1,3 +1,5 @@
+import { runAi } from "./ai";
+import { INJECTION_GUARD, MAX_FIELD_CHARS, sanitizeText, untrusted, stripActiveMarkdown, validateReport } from "./prompt-safety";
 import { CLASSIFY_MODEL, type Classification } from "./classify";
 import type { Evidence } from "./types";
 
@@ -5,13 +7,14 @@ export function buildReportMessages(description: string, c: Classification, e: E
 	const health = e.health
 		.map((h) =>
 			h.error
-				? `- ${h.service}: UNKNOWN (${h.error})`
-				: `- ${h.service}: ${h.status}, latency ${h.latencyMs}ms, error rate ${((h.errorRate ?? 0) * 100).toFixed(1)}%, last deploy ${h.lastDeploy}. ${h.notes ?? ""}`,
+				? `- ${h.service}: UNKNOWN (${sanitizeText(h.error, 120)})`
+				: `- ${h.service}: ${h.status}, latency ${h.latencyMs}ms, error rate ${((h.errorRate ?? 0) * 100).toFixed(1)}%, last deploy ${h.lastDeploy}. ${sanitizeText(h.notes ?? "", MAX_FIELD_CHARS)}`,
 		)
 		.join("\n");
 	const runbooks = e.runbooks.map((r) => `### Runbook: ${r.title} (id ${r.id}, match ${r.score.toFixed(2)})\n${r.snippet}`).join("\n\n");
 	const similar = e.similar
-		.map((i) => `- ${i.id} [${i.category}, ${i.severity}, ${i.services.join(", ")}]: cause: ${i.root_cause} Fix: ${i.resolution}`)
+		// Prior incident text was written by earlier users, so it is untrusted too (stored injection).
+		.map((i) => `- ${i.id} [${i.category}, ${i.severity}, ${i.services.join(", ")}]:\n${untrusted("prior_incident", `cause: ${i.root_cause}\nfix: ${i.resolution}`, MAX_FIELD_CHARS * 2)}`)
 		.join("\n");
 
 	const system = `You are an incident-triage assistant writing an investigation report for an on-call engineer.
@@ -23,12 +26,15 @@ Write markdown with exactly these sections:
 Bullets citing specific service health values, runbook titles and prior incident ids.
 ## Next steps
 3-6 numbered, concrete actions, ordered by priority. Prefer steps from the matched runbooks and the fixes from similar past incidents.
-Keep it under 300 words.`;
+Keep it under 300 words.
+
+${INJECTION_GUARD}`;
 
 	const user = `Incident report from the engineer:
-${description}
+${untrusted("incident_report", description)}
 
-Classification: ${c.category}, ${c.severity}, services: ${c.services.join(", ") || "none identified"}. ${c.summary}
+Classification: ${c.category}, ${c.severity}, services: ${c.services.join(", ") || "none identified"}.
+${untrusted("classifier_summary", c.summary, 300)}
 
 Service health checks:
 ${health || "(none)"}
@@ -58,16 +64,17 @@ export function fallbackReport(c: Classification, e: Evidence): string {
 		"## Next steps",
 		...(e.runbooks.length ? e.runbooks.map((r, i) => `${i + 1}. Follow runbook: ${r.title}`) : ["1. No runbook matched; investigate manually."]),
 	];
-	return lines.join("\n");
+	return stripActiveMarkdown(lines.join("\n"));
 }
 
 export async function generateReport(ai: Ai, description: string, c: Classification, e: Evidence): Promise<string> {
-	const out = (await ai.run(CLASSIFY_MODEL, {
-		messages: buildReportMessages(description, c, e),
-		temperature: 0.2,
-		max_tokens: 900,
-	})) as { response?: unknown };
+	const out = await runAi<{ response?: unknown }>(
+		ai,
+		CLASSIFY_MODEL,
+		{ messages: buildReportMessages(description, c, e), temperature: 0.2, max_tokens: 900 },
+		{ label: "report", timeoutMs: 25_000, retries: 1 },
+	);
 	const text = typeof out?.response === "string" ? out.response.trim() : "";
 	if (!text) throw new Error("empty report from model");
-	return text;
+	return validateReport(text); // throws on a malformed/echoing report, so the caller uses the evidence fallback
 }

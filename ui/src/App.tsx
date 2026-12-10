@@ -10,6 +10,10 @@ const EXAMPLES = [
 	"Getting 502s from payments-api right after the 14:02 deploy",
 ];
 
+// Keep in sync with MAX_MESSAGE_BYTES in src/limits.ts (the server enforces it; this just warns early).
+const MAX_BYTES = 8 * 1024;
+const bytes = (s: string) => new TextEncoder().encode(s).length;
+
 function sessionName(): string {
 	try {
 		const saved = localStorage.getItem("triage-session");
@@ -36,7 +40,7 @@ export function App() {
 		onOpen: () => setConnected(true),
 		onClose: () => setConnected(false),
 	});
-	const { messages, sendMessage, status, clearHistory } = useAgentChat({ agent });
+	const { messages, sendMessage, status, clearHistory, error, clearError } = useAgentChat({ agent });
 	const busy = status === "submitted" || status === "streaming";
 
 	useEffect(() => {
@@ -45,7 +49,8 @@ export function App() {
 
 	function send(text: string) {
 		const t = text.trim();
-		if (!t || busy) return;
+		if (!t || busy || bytes(t) > MAX_BYTES) return;
+		clearError?.();
 		sendMessage({ text: t });
 		setInput("");
 	}
@@ -104,6 +109,11 @@ export function App() {
 						{status === "submitted" && <div className="msg assistant"><div className="bubble typing">Analyzing…</div></div>}
 						<div ref={endRef} />
 					</div>
+					{error && (
+						<div className="error-banner" role="alert">
+							{error.message}
+						</div>
+					)}
 					<form
 						className="composer"
 						onSubmit={(e) => {
@@ -124,7 +134,10 @@ export function App() {
 							rows={3}
 							aria-label="Message"
 						/>
-						<button type="submit" disabled={!connected || busy || !input.trim()}>
+						<span className={`counter${bytes(input) > MAX_BYTES ? " over" : ""}`} aria-live="polite">
+							{bytes(input) > MAX_BYTES ? `${((bytes(input) - MAX_BYTES) / 1024).toFixed(1)} KB over the 8 KB limit` : bytes(input) > MAX_BYTES * 0.75 ? `${(bytes(input) / 1024).toFixed(1)} / 8 KB` : ""}
+						</span>
+						<button type="submit" disabled={!connected || busy || !input.trim() || bytes(input) > MAX_BYTES}>
 							Send
 						</button>
 					</form>

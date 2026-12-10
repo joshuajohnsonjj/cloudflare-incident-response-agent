@@ -2,6 +2,7 @@ import { routeAgentRequest } from "agents";
 import { classifyIncident } from "./classify";
 import { searchRunbooks, seedRunbooks } from "./runbooks";
 import { handleMockRequest } from "./mock-services";
+import { allow, clientIp, tooManyRequests } from "./limits";
 import { historyStore } from "./history-store";
 import { isAdminPath, requireAdmin } from "./auth";
 
@@ -20,6 +21,10 @@ export default {
 			const denied = await requireAdmin(request, env);
 			if (denied) return denied;
 		}
+
+		// Per-IP rate limits on the public routes (admin is token-protected instead).
+		if (url.pathname.startsWith("/agents/") && !(await allow(env.CONNECT_LIMITER, clientIp(request)))) return tooManyRequests();
+		if (url.pathname.startsWith("/mock/") && !(await allow(env.MOCK_LIMITER, clientIp(request)))) return tooManyRequests();
 
 		const mock = handleMockRequest(request);
 		if (mock) return mock;
