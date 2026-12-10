@@ -1,0 +1,38 @@
+{
+	"$schema": "node_modules/wrangler/config-schema.json",
+	"name": "incident-triage-agent",
+	"main": "src/index.ts",
+	"compatibility_date": "2026-12-08",
+	"compatibility_flags": ["nodejs_compat"],
+	"assets": {
+		"directory": "./public",
+		"not_found_handling": "single-page-application",
+		"run_worker_first": ["/agents/*", "/mock/*", "/admin/*"]
+	},
+	"ai": { "binding": "AI" },
+	"durable_objects": {
+		"bindings": [
+			{ "name": "TriageAgent", "class_name": "TriageAgent" },
+			{ "name": "HISTORY", "class_name": "IncidentHistory" }
+		]
+	},
+	"migrations": [
+		{ "tag": "v1", "new_sqlite_classes": ["TriageAgent"] },
+		{ "tag": "v2", "new_sqlite_classes": ["IncidentHistory"] }
+	],
+	// The workflow calls this Worker's own /mock/* routes through a self service binding
+	"services": [{ "binding": "SELF", "service": "incident-triage-agent" }],
+	"workflows": [
+		{
+			"name": "investigation-workflow",
+			"binding": "INVESTIGATION_WORKFLOW",
+			"class_name": "InvestigationWorkflow"
+		}
+	],
+	// Index created with: npx wrangler vectorize create incident-runbooks --dimensions=768 --metric=cosine
+	"vectorize": [{ "binding": "RUNBOOKS", "index_name": "incident-runbooks", "remote": true }],
+	// Optional: set vars.MOCK_BASE_URL to force the base URL the workflow uses for /mock/*.
+	// By default it uses the origin the engineer connected through.
+	"observability": { "enabled": true },
+	"upload_source_maps": true
+}

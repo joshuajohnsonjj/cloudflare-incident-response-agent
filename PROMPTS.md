@@ -1,0 +1,59 @@
+# Prompt history
+
+AI-assisted coding is encouraged for this assignment; this file records the prompts given to the assistant (Claude Code), in order.
+
+## 1. Project kickoff
+
+> Want to start a new project. These are my basic requirements: [Cloudflare assignment text: LLM (Llama 3.3 on Workers AI), workflow/coordination, user input via chat/voice, memory or state; prompt history required.]
+>
+> The idea to build is an incident-triage agent for use by an on-call engineer. It will consist of a chat UI where the engineer can paste an error or describe a production issue. Use Llama 3.3 on Workers AI to classify the issue and suggest next steps for triage. It should have history of previous incidents in SQL storage so that it can learn and leverage from prior outcomes. We will expose some mock service endpoints so that the agent can call out to the service to get a health/status check. The agent will then run a workflow that runs through various steps, checks runbooks in Vectorize, calls status/health checks, checks prior incident history, and reports back at the end of the investigation.
+>
+> The goal here is an MVP to demonstrate the flow, not a fully functional POC. Plan out an implementation plan for this build.
+
+Result: `PLAN.md`
+
+## 2. Project folder
+
+> Create a project folder within Documents
+
+## 3. Scaffold
+
+> Looks good, continue with scaffold
+
+Result: Worker + Agents SDK skeleton (see git history / PLAN.md phase 1)
+
+## 4. Walkthrough
+
+> First, walk me thru the current workflow steps that were scaffolded and the request flow for user prompts to the agent
+
+## 5. Phase 2
+
+> Continue phase 2
+
+Result: validated JSON classification (`src/classify.ts`), classify-first chat flow, direct Llama streaming (`src/chat-stream.ts`). Found and worked around two issues: tool-call args and text deltas arrived doubled through `workers-ai-provider` 4.0.1 (Llama 3.3 sends the same text in `response` and `choices[0].delta.content`).
+
+## 6. Phases 3-5 in parallel
+
+> What are the remaining phases
+
+> For phases 3-5 implement in parallel with sub agents
+
+Result: three sub-agents built SQL history (`src/history.ts`), mock services (`src/mock-services.ts`) and Vectorize runbooks (`src/runbooks.ts`, `runbooks/*.md`) concurrently, each owning separate files and one workflow step. Integration run verified the classify, runbooks, health and history steps live in one workflow instance.
+
+## 7. Phase 6
+
+> Yes, do phase 6
+
+Result: Llama 3.3 report synthesis with evidence-only prompt and deterministic fallback (`src/report.ts`), live per-step progress and evidence merged into agent state, workflow error handling (`onWorkflowError`), mock deploy dates made relative to today.
+
+## 8. Phase 7
+
+> Yes, start phase 7
+
+Result: Vite + React UI in `ui/` (builds into `public/`): chat pane, live investigation panel (timeline, health table, runbooks, similar incidents, report), "Mark resolved" form wired to the agent's `resolveIncident` RPC. Verified in the browser pane, including the resolve-then-precedent loop.
+
+## 9. Fix issues, write README
+
+> Fix the encountered issues, then write a detailed README with architecture diagram as well as local dev/test instructions.
+
+Result: incident history moved into a shared `IncidentHistory` Durable Object (shared across sessions); readable incident ids and labels; workflow health calls go through a `SELF` service binding with request-origin fallback; react-markdown lazy-loaded; `public/` git-ignored; UI tolerates older saved state; test transform fixed for decorators; `npm run smoke` end-to-end script; `README.md` with Mermaid diagrams.
