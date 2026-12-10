@@ -26,6 +26,21 @@ describe("IncidentHistory (shared Durable Object)", () => {
 		expect(hit?.description).toBe("search OOM after index rebuild");
 	});
 
+	it("reset removes user-recorded incidents and restores the seed set", async () => {
+		const store = historyStore(env);
+		const id = `inc-reset-${crypto.randomUUID().slice(0, 6)}`;
+		await store.save({ id, description: "to be wiped", category: "capacity", severity: "SEV3", services: ["search"] });
+		await store.resolve(id, "x", "y", "resolved");
+
+		const result = await store.reset();
+		expect(result.seeded).toBe(10);
+		expect(result.removed).toBeGreaterThanOrEqual(11);
+
+		const found = await store.similar({ category: "capacity", services: ["search"], limit: 50 });
+		expect(found.some((i) => i.id === id)).toBe(false);
+		expect(found.length).toBeGreaterThan(0); // seed data is back
+	});
+
 	it("resolve returns false for an unknown id", async () => {
 		expect(await historyStore(env).resolve("nope", "x", "y", "resolved")).toBe(false);
 	});

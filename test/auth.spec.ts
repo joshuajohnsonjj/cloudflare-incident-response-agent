@@ -46,6 +46,7 @@ describe("worker routing", () => {
 			["POST", "/admin/seed"],
 			["GET", "/admin/runbooks?q=x"],
 			["POST", "/admin/classify"],
+			["POST", "/admin/history/reset"],
 			["GET", "/admin/does-not-exist"],
 			["DELETE", "/admin/seed"],
 		];

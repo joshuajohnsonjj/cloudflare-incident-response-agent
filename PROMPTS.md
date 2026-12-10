@@ -71,3 +71,9 @@ Result: repository initialised and pushed; Worker deployed to Cloudflare and smo
 > We need to auth protect the admin routes. Correct /health endpoint to return expected json payload.
 
 Result: `/admin/*` requires `Authorization: Bearer <ADMIN_TOKEN>` (constant-time compare, fails closed with 503 if unset, checked before routing); `ADMIN_TOKEN` set as a Worker secret and in git-ignored `.dev.vars`; `/health` added to `run_worker_first` so it returns JSON instead of the SPA fallback; auth/routing tests; README updated.
+
+## 12. History reset route
+
+> Yes, add it (an authenticated route to clear the leftover smoke-test incidents from the deployed history)
+
+Result: `POST /admin/history/reset` (bearer-token protected) deletes all incidents and restores the 10 seed incidents; `IncidentHistory.reset()` plus `resetHistory()` in `src/history.ts`; store and auth tests; README endpoint table updated.

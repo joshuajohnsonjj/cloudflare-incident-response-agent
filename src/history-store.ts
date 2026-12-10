@@ -2,6 +2,7 @@ import { DurableObject } from "cloudflare:workers";
 import {
 	ensureSchema,
 	findSimilarIncidents,
+	resetHistory,
 	resolveIncident,
 	saveIncident,
 	seedIfEmpty,
@@ -42,6 +43,11 @@ export class IncidentHistory extends DurableObject<Env> {
 
 	similar(q: SimilarQuery): SimilarIncident[] {
 		return findSimilarIncidents(this.db, q);
+	}
+
+	/** Wipe all incidents and restore the seed set (admin use). */
+	reset(): { removed: number; seeded: number } {
+		return resetHistory(this.db);
 	}
 }
 

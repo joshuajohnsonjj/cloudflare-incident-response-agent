@@ -2,6 +2,7 @@ import { routeAgentRequest } from "agents";
 import { classifyIncident } from "./classify";
 import { searchRunbooks, seedRunbooks } from "./runbooks";
 import { handleMockRequest } from "./mock-services";
+import { historyStore } from "./history-store";
 import { isAdminPath, requireAdmin } from "./auth";
 
 export { TriageAgent } from "./agent";
@@ -30,6 +31,11 @@ export default {
 			const q = url.searchParams.get("q");
 			if (!q) return Response.json({ error: "q required" }, { status: 400 });
 			return Response.json(await searchRunbooks(env, q));
+		}
+
+		// Wipe shared incident history back to the seed set (e.g. after smoke tests / demos)
+		if (url.pathname === "/admin/history/reset" && request.method === "POST") {
+			return Response.json(await historyStore(env).reset());
 		}
 
 		// Dev helper: POST {"description": "..."} to try the classifier directly

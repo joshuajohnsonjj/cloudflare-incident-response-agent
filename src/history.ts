@@ -144,6 +144,13 @@ export function seedIfEmpty(sql: SqlTag, now = Date.now()): number {
 	return SEED_INCIDENTS.length;
 }
 
+/** Delete every incident (seed and user-recorded) and restore the seed set. Returns rows removed. */
+export function resetHistory(sql: SqlTag, now = Date.now()): { removed: number; seeded: number } {
+	const [row] = sql<{ n: number }>`SELECT COUNT(*) AS n FROM incidents`;
+	sql`DELETE FROM incidents`;
+	return { removed: row?.n ?? 0, seeded: seedIfEmpty(sql, now) };
+}
+
 export function saveIncident(
 	sql: SqlTag,
 	inc: { id: string; description: string; category: string; severity: string; services: string[]; createdAt?: number },

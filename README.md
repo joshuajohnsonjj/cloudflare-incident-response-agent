@@ -333,6 +333,7 @@ The `/admin/*` helpers need the token from [Local development](#local-developmen
 ```bash
 curl -X POST http://localhost:8787/admin/classify -H "Authorization: Bearer $ADMIN_TOKEN" -d '{"description":"auth-api p99 latency 4s since the last deploy"}'
 curl "http://localhost:8787/admin/runbooks?q=too%20many%20connections" -H "Authorization: Bearer $ADMIN_TOKEN"
+curl -X POST http://localhost:8787/admin/history/reset -H "Authorization: Bearer $ADMIN_TOKEN"   # back to seed incidents
 ```
 
 Mock scenarios (`?scenario=`): default and `degraded` (orders-db and payments-api degraded), `healthy` (everything healthy), `outage` (orders-db and payments-api down). The workflow does not pass a scenario, so investigations always see the default.
@@ -364,6 +365,7 @@ curl http://localhost:8787/cdn-cgi/local/explorer/api/workflows/investigation-wo
 | `POST /admin/seed` | Embed runbooks and upsert into Vectorize (**auth required**) |
 | `GET /admin/runbooks?q=` | Search runbooks, for debugging (**auth required**) |
 | `POST /admin/classify` | Classify a description, for debugging (**auth required**) |
+| `POST /admin/history/reset` | Delete all incidents (including smoke-test data) and restore the 10 seed incidents (**auth required**) |
 
 Every route under `/admin` requires `Authorization: Bearer <ADMIN_TOKEN>`. The check runs before routing, so unknown `/admin/*` paths and any HTTP method get `401` without a valid token. If `ADMIN_TOKEN` is not configured the routes return `503` (fail closed) instead of being left open. The token is compared in constant time. The chat WebSocket and the `/mock/*` routes are public, as they are in a real deployment of this kind of demo; see [Limitations](#limitations).
 
