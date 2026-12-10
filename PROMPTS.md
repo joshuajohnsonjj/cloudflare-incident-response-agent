@@ -95,3 +95,13 @@ Result: audit found static health data that contradicted most incident types, no
 > Yes, implement the recommended runbook improvements and new additions. Add a minimum score cutoff. Make mock health vary by incident with richer field data relevant to the situation. Expand the seed incidents to have at least 2 per category and service. Then add to the smoke script or a new test script a test that runs through each potential category and ensures proper matching.
 
 Result: 5 new runbooks (12 total); minimum score cutoff 0.65 calibrated on 24 relevant and 5 unrelated queries; mock health scenario per runbook with situation-specific metrics, chosen from the matched runbook; 22 seed incidents (every category and service at least twice) with timelines and runbook links, synced on startup without wiping real history; classifier category guidance; `npm run test:categories` (15 cases) plus unit tests for coverage, scenarios and the cutoff.
+
+## 15. Document categories and the test, push, final deploy
+
+> Add info to the README about our available categories and this test, and then push all commits to the remote.
+
+Result: README gained an "Incident categories" section (categories, runbooks and mock scenarios per category, severities, services, how to add a category) and a rewritten "Category matching test" section with the full case table; all commits pushed to GitHub.
+
+> Deploy these updates and then make sure PROMPTS.md is up to date and push the final commit to GitHub.
+
+Result: Worker redeployed and verified (`/health`, admin auth, mock scenarios); `PROMPTS.md` brought up to date through this step.
