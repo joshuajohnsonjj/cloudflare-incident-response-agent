@@ -13,6 +13,21 @@ export const RUNBOOK_DATA = [
 		"body": "## When to use\nA popular cache key expires or the cache is flushed, and many requests hit the database or search backend at once. Symptoms: sudden database CPU spike, cache hit rate drop, and latency on search or orders-db.\n\n## Steps\n1. Check the cache hit rate graph and look for a cliff matching the start of the incident.\n2. Check for a flush, restart, or mass TTL expiry: `redis-cli INFO stats` and `INFO server` (uptime).\n3. Identify hot keys causing repeated recompute: `redis-cli --hotkeys`.\n4. Mitigate: enable request coalescing (single-flight lock per key) or serve stale while revalidating.\n5. Warm the cache for top keys, and add jitter to TTLs so they do not expire together.\n6. Temporarily shed load or rate limit the expensive endpoint to protect the backend.\n7. Verify hit rate recovers above its normal baseline and database CPU drops.\n\n## Escalation\nIf the database is saturated and not recovering, involve the database on-call and consider disabling the affected feature."
 	},
 	{
+		"id": "config-error-crashloop",
+		"title": "Config error and crash loop",
+		"tags": [
+			"config",
+			"crashloop",
+			"crashloopbackoff",
+			"env",
+			"secret",
+			"startup",
+			"deploy",
+			"missing-variable"
+		],
+		"body": "## When to use\nA service fails to start after a deploy or secret rotation: pods in CrashLoopBackOff, logs saying \"missing required environment variable\", \"invalid configuration\", or \"permission denied\" reading a secret. Often affects one service right after a rollout.\n\n## Steps\n1. Check pod state and the last exit reason: `kubectl get pods -l app=<service>` and `kubectl describe pod <pod>`.\n2. Read the startup logs from the crashed container: `kubectl logs <pod> --previous | tail -50`. The first error is usually the cause.\n3. Compare config between the working and the new release: environment variables, ConfigMap, and mounted secrets (`kubectl get deploy <service> -o yaml`).\n4. Check whether a secret was rotated, deleted, or renamed, and whether the service account still has access.\n5. Mitigate: restore the previous config or secret, or roll back the release with `kubectl rollout undo deploy/<service>`.\n6. Fix forward: set the missing variable, then add a startup config validation step to the pipeline so this fails before rollout.\n7. Verify pods are Ready, restarts have stopped, and dependent services recover.\n\n## Escalation\nEscalate to the platform team if secrets management is failing, or to the owning team if the config change cannot be reverted safely."
+	},
+	{
 		"id": "db-connection-exhaustion",
 		"title": "DB connection exhaustion",
 		"tags": [
@@ -22,6 +37,36 @@ export const RUNBOOK_DATA = [
 			"postgres"
 		],
 		"body": "## When to use\nErrors like \"too many connections\", \"connection pool exhausted\", or timeouts acquiring a connection. orders-db latency climbs, and payments-api or orders requests fail with 500/503 while CPU on the database looks normal.\n\n## Steps\n1. Check pool saturation: `SELECT count(*), state FROM pg_stat_activity GROUP BY state;` and compare with `SHOW max_connections;`.\n2. Find idle-in-transaction sessions: `SELECT pid, now()-xact_start AS age, query FROM pg_stat_activity WHERE state='idle in transaction' ORDER BY age DESC;`.\n3. Identify the top client by `application_name` or source host. A recent deploy that raised pool size or leaked connections is the usual cause.\n4. Mitigate: terminate leaked sessions with `SELECT pg_terminate_backend(pid)`, then restart the leaking service to reset its pool.\n5. If traffic is the cause, lower per-instance pool size or enable a pooler (PgBouncer, transaction mode).\n6. Verify orders-db health at `/mock/services/orders-db/health` and watch error rate for 10 minutes.\n\n## Escalation\nPage the database on-call if connections stay above 90 percent after mitigation, or if failover to the replica is needed."
+	},
+	{
+		"id": "disk-full",
+		"title": "Disk full",
+		"tags": [
+			"disk",
+			"storage",
+			"orders-db",
+			"wal",
+			"no-space-left",
+			"volume"
+		],
+		"body": "## When to use\nErrors such as \"No space left on device\", \"could not write to file\", or a database going read-only. Writes fail while reads may still work. Typical on orders-db when WAL files, logs, or a runaway table fill the volume.\n\n## Steps\n1. Confirm the volume: `df -h` and `df -i` (inodes) on the affected host, and find which mount is at 100%.\n2. Find the biggest consumers: `du -xh --max-depth=2 /var/lib/postgresql | sort -h | tail`. Check WAL (`pg_wal`), logs, and temp files first.\n3. Check for a stuck replication slot or failed archiver holding WAL: `SELECT slot_name, active, pg_size_pretty(pg_wal_lsn_diff(pg_current_wal_lsn(), restart_lsn)) FROM pg_replication_slots;`.\n4. Free space safely: rotate or compress logs, remove old temp files, and drop an inactive replication slot only after confirming the replica is gone. Never delete files in `pg_wal` by hand.\n5. If a table or index grew unexpectedly, find it with `SELECT relname, pg_size_pretty(pg_total_relation_size(oid)) FROM pg_class ORDER BY pg_total_relation_size(oid) DESC LIMIT 10;`.\n6. Expand the volume if cleanup is not enough, then restart or promote the database if it went read-only.\n7. Verify writes succeed, free space is above 20%, and add a disk-usage alert at 80%.\n\n## Escalation\nEscalate to the database on-call immediately if the primary is read-only, and to the data owner before removing any application data."
+	},
+	{
+		"id": "dns-resolution-failure",
+		"title": "DNS resolution failure",
+		"tags": [
+			"dns",
+			"nxdomain",
+			"enotfound",
+			"getaddrinfo",
+			"name-resolution",
+			"coredns",
+			"network",
+			"servfail",
+			"lookup",
+			"no-such-host"
+		],
+		"body": "## When to use\nErrors such as \"no such host\", \"NXDOMAIN\", \"SERVFAIL\", \"Temporary failure in name resolution\", or \"getaddrinfo ENOTFOUND\" between services. Failures are intermittent or affect many unrelated services at once while the targets themselves look healthy.\n\n## Steps\n1. Reproduce from an affected pod: `kubectl exec <pod> -- nslookup <service-host>` and `dig <host> @<resolver>`. Compare against another pod or node.\n2. Check the resolver: `kubectl get pods -n kube-system -l k8s-app=kube-dns` and its logs for errors, restarts, or throttling.\n3. Look for a recent change: a DNS record edit, a cluster DNS config change, an expired delegation, or a new network policy blocking port 53.\n4. Check latency and load: a spike in queries per second, or `ndots` search-path expansion multiplying lookups, can overload the resolver.\n5. Mitigate: scale the DNS deployment, restore the previous record or config, or add a node-local DNS cache.\n6. As a stopgap for one critical path, point the client at a known-good address, then remove it after the fix.\n7. Verify lookups succeed consistently from several pods and error rates return to baseline.\n\n## Escalation\nEscalate to the platform or network team if cluster DNS is down or a public record or delegation is wrong."
 	},
 	{
 		"id": "high-5xx-after-deploy",
@@ -50,6 +95,20 @@ export const RUNBOOK_DATA = [
 		"body": "## When to use\nLogins or token validation are slow, p95 latency on auth-api is elevated, and downstream services time out waiting for authentication. Users report slow sign-in or intermittent 401/504 errors.\n\n## Steps\n1. Check auth-api health at `/mock/services/auth-api/health` and compare p95/p99 latency with baseline.\n2. Break down time per request: database lookup, password hashing, token signing, or an external identity provider call.\n3. Check the session or token store (Redis or database) for saturation and connection errors.\n4. Look for a hash cost change, a cache miss spike, or a surge in login attempts (credential stuffing). Apply rate limiting if suspicious.\n5. Scale auth-api horizontally: `kubectl scale deploy/auth-api --replicas=<n>`.\n6. Enable token caching on callers so services stop validating every request.\n7. Verify p95 returns to baseline and dependent services recover.\n\n## Escalation\nPage the identity team if the external identity provider is slow or if suspicious traffic persists after rate limiting."
 	},
 	{
+		"id": "memory-leak-oom",
+		"title": "Memory leak and OOM kills",
+		"tags": [
+			"memory",
+			"oom",
+			"oomkilled",
+			"leak",
+			"heap",
+			"search",
+			"restarts"
+		],
+		"body": "## When to use\nA service restarts repeatedly with \"OOMKilled\" or exit code 137, memory climbs steadily between restarts, or garbage collection time grows. Often seen on search after an index rebuild or an unbounded cache.\n\n## Steps\n1. Confirm the pattern: `kubectl get pods -l app=<service>` for restart counts, and `kubectl describe pod <pod> | grep -A3 \"Last State\"` for the OOMKilled reason.\n2. Chart memory per pod over several hours. A sawtooth that rises until each restart means a leak. A step up after a deploy means a regression.\n3. Check what changed: recent deploys, a new cache, an index rebuild, or traffic with many unique queries.\n4. Capture evidence before restarting if possible: a heap profile or `jcmd <pid> GC.heap_info`, and the largest in-memory structures.\n5. Mitigate: raise the memory limit temporarily, cap unbounded caches (LRU size and TTL), or roll back the offending release.\n6. Spread the risk: stagger restarts so replicas do not all die together, and keep enough replicas to serve traffic.\n7. Verify memory is flat over at least one full former restart interval and restarts have stopped.\n\n## Escalation\nEscalate to the owning team if restarts affect availability or if no leak source is found after the heap analysis."
+	},
+	{
 		"id": "queue-backlog",
 		"title": "Queue backlog",
 		"tags": [
@@ -60,6 +119,21 @@ export const RUNBOOK_DATA = [
 			"lag"
 		],
 		"body": "## When to use\nQueue depth or message age keeps growing, notifications are delayed, or asynchronous jobs complete late. Consumers may be slow, crashing, or outnumbered by producers.\n\n## Steps\n1. Measure the trend: queue depth, oldest message age, and consume rate versus produce rate.\n2. Check consumers are running and not crash-looping: `kubectl get pods -l app=<consumer>` and inspect restarts.\n3. Look for a poison message retrying forever. Check the retry count and move offenders to the dead-letter queue.\n4. Check downstream dependencies the consumer calls (notifications provider, orders-db). A slow dependency throttles throughput.\n5. Scale consumers: `kubectl scale deploy/<consumer> --replicas=<n>`, keeping dependency limits in mind.\n6. If the backlog is stale and safe to drop, pause producers or shed low-priority messages. Confirm with the owner first.\n7. Verify depth falls steadily and message age returns to normal.\n\n## Escalation\nEscalate to the owning team if backlog age exceeds the SLA (for example 30 minutes) or if messages are being lost."
+	},
+	{
+		"id": "slow-queries-lock-contention",
+		"title": "Slow queries and lock contention",
+		"tags": [
+			"database",
+			"orders-db",
+			"slow-query",
+			"locks",
+			"deadlock",
+			"index",
+			"latency",
+			"postgres"
+		],
+		"body": "## When to use\nQuery latency is high while connections are not exhausted. Symptoms: \"lock timeout\", \"deadlock detected\", long-running queries, replication lag, or a batch job (such as nightly reconciliation) coinciding with slow requests on orders-db.\n\n## Steps\n1. Find long-running queries: `SELECT pid, now()-query_start AS age, state, wait_event_type, query FROM pg_stat_activity WHERE state <> 'idle' ORDER BY age DESC LIMIT 10;`.\n2. Find blockers: `SELECT blocked.pid, blocking.pid AS blocking_pid, blocked.query FROM pg_stat_activity blocked JOIN pg_stat_activity blocking ON blocking.pid = ANY(pg_blocking_pids(blocked.pid));`.\n3. Check the plan of the slowest query with `EXPLAIN (ANALYZE, BUFFERS)`. A sequential scan on a large table usually means a missing index.\n4. Mitigate: cancel the blocking query with `pg_cancel_backend(pid)` (or terminate if needed), and pause the batch job that holds the locks.\n5. Fix the cause: add the missing index with `CREATE INDEX CONCURRENTLY`, shorten transactions, or move heavy reads to a replica.\n6. Check autovacuum and table bloat if latency crept up gradually rather than suddenly.\n7. Verify p95 query latency and lock wait counts return to baseline and the job reruns cleanly.\n\n## Escalation\nEscalate to the database on-call if blockers cannot be cleared or latency persists after the index and job changes."
 	},
 	{
 		"id": "tls-cert-expiry",

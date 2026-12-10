@@ -4,6 +4,7 @@ import type { TriageAgent } from "../agent";
 import { publicErrorMessage } from "../ai";
 import { KNOWN_SERVICES, classifyIncident } from "../classify";
 import { fallbackReport, generateReport } from "../report";
+import { scenarioForRunbook } from "../mock-services";
 import { historyStore } from "../history-store";
 import { searchRunbooks } from "../runbooks";
 import type {
@@ -68,13 +69,15 @@ export class InvestigationWorkflow extends AgentWorkflow<TriageAgent, Investigat
 			const health = await step.do("health", STEP_POLICY.health, async (): Promise<HealthResult[]> => {
 				// Explicit override first, then the origin the user connected through, then local dev.
 				const base = (this.env as { MOCK_BASE_URL?: string }).MOCK_BASE_URL ?? event.payload.origin ?? "http://localhost:8787";
+				// The mock monitoring simulates the situation that matches the best runbook (healthy if none matched).
+				const scenario = scenarioForRunbook(runbooks[0]?.id);
 				const names = classification.services.length > 0 ? classification.services : [...KNOWN_SERVICES];
 				// Call through the SELF service binding when present: a deployed Worker can't reliably fetch its own public URL.
 				const get = (url: string) => (this.env.SELF ? this.env.SELF.fetch(url, { signal: AbortSignal.timeout(5000) }) : fetch(url, { signal: AbortSignal.timeout(5000) }));
 				return await Promise.all(
 					names.map(async (service): Promise<HealthResult> => {
 						try {
-							const res = await get(`${base.replace(/\/+$/, "")}/mock/services/${encodeURIComponent(service)}/health`);
+							const res = await get(`${base.replace(/\/+$/, "")}/mock/services/${encodeURIComponent(service)}/health?scenario=${encodeURIComponent(scenario)}`);
 							if (!res.ok) return { service, status: "unknown", error: `HTTP ${res.status}` };
 							return (await res.json()) as HealthResult;
 						} catch (e) {
@@ -100,6 +103,8 @@ export class InvestigationWorkflow extends AgentWorkflow<TriageAgent, Investigat
 					root_cause: i.root_cause,
 					resolution: i.resolution,
 					score: i.score,
+					runbook_id: i.runbook_id,
+					timeline: i.timeline,
 				}));
 			});
 			evidence.similar = similar;

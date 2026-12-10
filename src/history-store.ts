@@ -5,7 +5,7 @@ import {
 	resetHistory,
 	resolveIncident,
 	saveIncident,
-	seedIfEmpty,
+	syncSeeds,
 	type Outcome,
 	type SimilarIncident,
 	type SimilarQuery,
@@ -29,7 +29,7 @@ export class IncidentHistory extends DurableObject<Env> {
 			sql.exec(strings.join("?"), ...values).toArray()) as unknown as SqlTag;
 		ctx.blockConcurrencyWhile(async () => {
 			ensureSchema(this.db);
-			seedIfEmpty(this.db);
+			syncSeeds(this.db);
 		});
 	}
 

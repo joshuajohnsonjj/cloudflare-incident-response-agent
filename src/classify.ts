@@ -58,7 +58,14 @@ Return ONLY a JSON object with:
 - severity: SEV1 (customer-facing outage or data loss), SEV2 (major degradation), SEV3 (minor/contained)
 - services: affected services, chosen ONLY from: ${KNOWN_SERVICES.join(", ")} (empty array if none are implied)
 - summary: one sentence describing the problem
-Use "deploy" when the problem started after a release/deploy/config change, and "unknown" when isIncident is false or the cause is unclear.
+Category guide:
+- database: connections, slow queries, locks, replication, database errors
+- network: TLS/certificate problems, DNS, connectivity, resets, firewall or routing changes
+- deploy: started right after a release, rollout, config or secret change; also CrashLoopBackOff, failed startup, or a missing/invalid environment variable or secret (a startup configuration problem is deploy, not application)
+- capacity: disk full, memory/OOM kills, queue or consumer backlog, CPU saturation, cache stampede, needing to scale
+- dependency: an outage, throttling or slowness in a third-party or upstream provider
+- application: bugs or slowness inside a running service, such as latency, duplicate processing, or abusive traffic like credential stuffing (not startup or config failures)
+Use "unknown" when isIncident is false or the cause is unclear.
 Include every listed service the text names or clearly depends on (e.g. a checkout timeout caused by a database error involves both).
 Do not guess services that are not clearly implied by the text.
 

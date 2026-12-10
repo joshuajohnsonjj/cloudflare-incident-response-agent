@@ -1,5 +1,6 @@
 import { env } from "cloudflare:workers";
 import { describe, expect, it } from "vitest";
+import { SEED_INCIDENTS } from "../src/history";
 import { historyStore } from "../src/history-store";
 
 describe("IncidentHistory (shared Durable Object)", () => {
@@ -33,8 +34,8 @@ describe("IncidentHistory (shared Durable Object)", () => {
 		await store.resolve(id, "sess-a", "x", "y", "resolved");
 
 		const result = await store.reset();
-		expect(result.seeded).toBe(10);
-		expect(result.removed).toBeGreaterThanOrEqual(11);
+		expect(result.seeded).toBe(SEED_INCIDENTS.length);
+		expect(result.removed).toBeGreaterThanOrEqual(SEED_INCIDENTS.length + 1);
 
 		const found = await store.similar({ category: "capacity", services: ["search"], limit: 50 });
 		expect(found.some((i) => i.id === id)).toBe(false);

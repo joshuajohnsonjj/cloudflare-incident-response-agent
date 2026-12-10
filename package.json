@@ -14,6 +14,7 @@
     "build": "npm run build:ui",
     "typecheck": "tsc --noEmit && tsc -p ui/tsconfig.json",
     "smoke": "node scripts/smoke.mjs",
+    "test:categories": "node scripts/categories.mjs",
     "test:watch": "vitest"
   },
   "devDependencies": {

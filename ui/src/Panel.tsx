@@ -1,4 +1,4 @@
-import { Suspense, lazy, useState } from "react";
+import { Fragment, Suspense, lazy, useState } from "react";
 import type { InvestigationStep, TriageState } from "../../src/types";
 
 // react-markdown is the heaviest dependency; load it only when a report exists.
@@ -84,12 +84,28 @@ export function InvestigationPanel({
 						</thead>
 						<tbody>
 							{e.health.map((h) => (
-								<tr key={h.service} title={h.notes ?? h.error}>
-									<td>{h.service}</td>
-									<td><span className={`pill ${h.status}`}>{h.status}</span></td>
-									<td>{h.latencyMs != null ? `${h.latencyMs} ms` : "—"}</td>
-									<td>{h.errorRate != null ? `${(h.errorRate * 100).toFixed(1)}%` : "—"}</td>
-								</tr>
+								<Fragment key={h.service}>
+									<tr title={h.notes ?? h.error}>
+										<td>{h.service}</td>
+										<td><span className={`pill ${h.status}`}>{h.status}</span></td>
+										<td>{h.latencyMs != null ? `${h.latencyMs} ms` : "—"}</td>
+										<td>{h.errorRate != null ? `${(h.errorRate * 100).toFixed(1)}%` : "—"}</td>
+									</tr>
+									{h.status !== "healthy" && (h.notes || h.error || h.metrics) && (
+										<tr className="health-detail">
+											<td colSpan={4}>
+												{(h.notes ?? h.error) && <p>{h.notes ?? h.error}</p>}
+												{h.metrics && (
+													<div className="metrics">
+														{Object.entries(h.metrics).map(([k, v]) => (
+															<span key={k} className="metric"><b>{k}</b> {String(v)}</span>
+														))}
+													</div>
+												)}
+											</td>
+										</tr>
+									)}
+								</Fragment>
 							))}
 						</tbody>
 					</table>
@@ -122,6 +138,8 @@ export function InvestigationPanel({
 							<p className="step-detail">{i.id} · {i.category} · {i.services.join(", ")}</p>
 							<p><strong>Cause:</strong> {i.root_cause}</p>
 							<p><strong>Fix:</strong> {i.resolution}</p>
+							{i.timeline && <p><strong>Timeline:</strong> {i.timeline}</p>}
+							{i.runbook_id && <p><strong>Runbook:</strong> {i.runbook_id}</p>}
 						</details>
 					))}
 				</section>

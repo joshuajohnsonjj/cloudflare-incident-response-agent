@@ -154,9 +154,9 @@ CREATE TABLE incidents (
 );
 ```
 
-Ten seed incidents are inserted on first use. Only `resolved` or `mitigated` rows with a root cause are returned as precedent. Score = `10 x service overlap + 5 x category match + recency (0..1)`.
+22 seed incidents are kept in sync with [`src/seed-incidents.ts`](src/seed-incidents.ts) every time the history store starts (rows recorded by real sessions are never touched). Every category and every service appears in at least two resolved or mitigated incidents, each has a root cause, resolution, one-line timeline and (usually) the runbook that applied, and `test/seed-coverage.spec.ts` enforces this. Only `resolved` or `mitigated` rows with a root cause are returned as precedent. Score = `10 x service overlap + 5 x category match + recency (0..1)`.
 
-**Runbooks** ([`runbooks/*.md`](runbooks)) are embedded into the Vectorize index `incident-runbooks` (768 dimensions, cosine). The markdown is compiled into [`src/runbooks-data.ts`](src/runbooks-data.ts) by `npm run build:runbooks`, because a Worker cannot read files at runtime.
+**Runbooks** ([`runbooks/*.md`](runbooks)): 12 of them, covering database connection exhaustion, slow queries and lock contention, bad deploys, config errors and crash loops, TLS expiry, DNS, queue backlog, cache stampede, disk full, memory leaks and OOM, upstream outages and slow auth. Matches below a **minimum cosine score of 0.65** are dropped, so an incident no runbook covers shows "no match" instead of a wrong runbook (calibrated on 24 relevant queries scoring 0.67-0.86 and 5 unrelated ones scoring at most 0.62; `GET /admin/runbooks?q=...&min=0` shows raw scores). They are embedded into the Vectorize index `incident-runbooks` (768 dimensions, cosine). The markdown is compiled into [`src/runbooks-data.ts`](src/runbooks-data.ts) by `npm run build:runbooks`, because a Worker cannot read files at runtime.
 
 **Agent state** (per session, broadcast to the UI), defined in [`src/types.ts`](src/types.ts):
 
@@ -279,6 +279,7 @@ Open <http://localhost:5173>. Vite proxies `/agents` (including the WebSocket) a
 | `npm test` | Run unit and Durable Object tests once |
 | `npm run test:watch` | Vitest in watch mode |
 | `npm run smoke` | Live end-to-end smoke test |
+| `npm run test:categories` | Runs one incident per category/runbook through the real agent and checks classification, runbook, health and precedent matching |
 | `npm run cf-typegen` | Regenerate `worker-configuration.d.ts` after changing `wrangler.jsonc` |
 | `npm run deploy` | Build the UI and deploy |
 
@@ -298,7 +299,8 @@ npm test
 | `test/classify.spec.ts` | JSON extraction and validation, unknown-service filtering, fallback, SSE parsing (guards the doubled-token bug) |
 | `test/history.spec.ts` | Seed contents and similarity ranking |
 | `test/history-store.spec.ts` | The real shared `IncidentHistory` Durable Object: seeded on first use, resolving an incident makes it precedent, unknown id returns false |
-| `test/mock-services.spec.ts` | Health endpoints, scenarios, unknown service, deploy dates are recent |
+| `test/mock-services.spec.ts` | Health endpoints, a scenario per runbook with rich metrics, unknown service, deploy dates |
+| `test/seed-coverage.spec.ts` | Every category and service has 2+ usable seed incidents; runbook links are valid |
 | `test/auth.spec.ts` | Admin bearer-token auth (missing, wrong and malformed tokens, fail-closed when unconfigured, every admin route and method), and the `/health` payload |
 | `test/runbooks.spec.ts` | Runbook data integrity |
 | `test/report.spec.ts` | Report prompt contents and the fallback report |
@@ -320,6 +322,16 @@ It makes real Workers AI calls (a small usage cost). It opens two separate chat 
 
 It prints `PASS` or a specific failure. It warns, but does not fail, if no runbooks match yet (indexing delay). To test a deployed Worker, pass its URL: `npm run smoke -- https://<your-worker>.workers.dev`.
 
+### Category matching test
+
+```bash
+npm run test:categories                              # local dev server on :8787
+npm run test:categories -- https://<your-worker>.workers.dev
+npm run test:categories -- http://localhost:8787 dns,disk   # only matching cases
+```
+
+It sends 15 realistic messages to a running server: one for each of the 12 runbooks, two non-incidents (which must not start an investigation) and one incident no runbook covers (which must show no runbook and a healthy system). For each incident it asserts the category, a classified service, the top runbook, that an expected service is degraded or down in the health evidence, that a precedent in the same category was found, and that the report has a Next steps section. It uses real model calls (about 3 per case), so it takes a couple of minutes and can occasionally flag a classifier miss; rerun to see if it is stable.
+
 ### Manual checks
 
 ```bash
@@ -337,7 +349,7 @@ curl "http://localhost:8787/admin/runbooks?q=too%20many%20connections" -H "Autho
 curl -X POST http://localhost:8787/admin/history/reset -H "Authorization: Bearer $ADMIN_TOKEN"   # back to seed incidents
 ```
 
-Mock scenarios (`?scenario=`): default and `degraded` (orders-db and payments-api degraded), `healthy` (everything healthy), `outage` (orders-db and payments-api down). The workflow does not pass a scenario, so investigations always see the default.
+Mock scenarios (`?scenario=`): there is one per runbook id (for example `disk-full`, `queue-backlog`, `dns-resolution-failure`), plus `healthy` and `outage`. Each shows what monitoring would plausibly show for that situation: which services are degraded or down, and situation-specific metrics (pool usage, queue depth, memory and restarts, WAL size, cache hit rate, certificate age, lock waiters and so on). `default` and `degraded` are aliases of `db-connection-exhaustion`. During an investigation the health step requests the scenario of the best-matching runbook, or `healthy` if none matched, so the evidence fits the incident. This coupling exists only because the health data is mock.
 
 The workflow's per-step inputs and outputs are visible while `wrangler dev` is running:
 
@@ -366,7 +378,7 @@ curl http://localhost:8787/cdn-cgi/local/explorer/api/workflows/investigation-wo
 | `POST /admin/seed` | Embed runbooks and upsert into Vectorize (**auth required**) |
 | `GET /admin/runbooks?q=` | Search runbooks, for debugging (**auth required**) |
 | `POST /admin/classify` | Classify a description, for debugging (**auth required**) |
-| `POST /admin/history/reset` | Delete all incidents (including smoke-test data) and restore the 10 seed incidents (**auth required**) |
+| `POST /admin/history/reset` | Delete all incidents (including smoke-test data) and restore the seed incidents (**auth required**) |
 
 Every route under `/admin` requires `Authorization: Bearer <ADMIN_TOKEN>`. The check runs before routing, so unknown `/admin/*` paths and any HTTP method get `401` without a valid token. If `ADMIN_TOKEN` is not configured the routes return `503` (fail closed) instead of being left open. The token is compared in constant time. The chat WebSocket and the `/mock/*` routes are public, as they are in a real deployment of this kind of demo; see [Limitations](#limitations).
 
@@ -460,11 +472,11 @@ Known limitations (not fixed yet):
 
 ## Limitations
 
-- **Mock data.** Service health is static JSON, and the runbooks and seed incidents are invented. Nothing connects to real monitoring.
+- **Mock data.** Service health is scenario-based JSON chosen from the matched runbook, and the runbooks and seed incidents are invented. Nothing connects to real monitoring.
 - **Limited auth.** Only `/admin/*` is protected. The chat agent and `/mock/*` routes are public (with per-IP rate limits), so anyone with the URL can start investigations and use your Workers AI quota. There is no user identity or multi-tenant isolation. See [Reliability and security](#reliability-and-security).
 - **Classifier accuracy.** Llama 3.3 sometimes picks `application` where `deploy` fits, or misses a secondary service. The `isIncident` flag and the fallback keep the flow working, but categories are not authoritative.
 - **Simple similarity.** Precedent matching uses service overlap, category and recency, not embeddings.
 - **Suggestions only.** The agent recommends actions and never runs them.
 - **One investigation at a time per session.** A new incident replaces the previous one in the panel.
-- **No voice input**, and no evaluation harness beyond the smoke test.
+- **No voice input.** The only evaluation is the smoke test and the 15-case category test; there is no larger labelled set, and the category test covers one phrasing per category.
 - **Local dev uses remote bindings,** so it needs network access and can incur usage charges.

@@ -40,10 +40,21 @@ export async function seedRunbooks(env: Env): Promise<{ upserted: number }> {
 	return { upserted: RUNBOOKS.length };
 }
 
-export async function searchRunbooks(env: Env, query: string, topK = 3): Promise<RunbookMatch[]> {
+/**
+ * Matches below this cosine score are dropped, so an incident no runbook covers gets "no match" instead of
+ * a confident-looking wrong runbook. Calibrated on 24 relevant queries (scores 0.67-0.86) and 5 unrelated ones (max 0.62).
+ */
+export const MIN_RUNBOOK_SCORE = 0.65;
+
+/** Keep matches at or above the cutoff, best first. */
+export function filterMatches<T extends { score: number }>(matches: T[], minScore = MIN_RUNBOOK_SCORE): T[] {
+	return matches.filter((m) => m.score >= minScore).sort((a, b) => b.score - a.score);
+}
+
+export async function searchRunbooks(env: Env, query: string, topK = 3, minScore = MIN_RUNBOOK_SCORE): Promise<RunbookMatch[]> {
 	const [vector] = await embedTexts(env.AI, [query]);
 	const res = await env.RUNBOOKS.query(vector, { topK, returnMetadata: "all" });
-	return res.matches.map((m) => {
+	return filterMatches(res.matches, minScore).map((m) => {
 		const md = (m.metadata ?? {}) as { title?: string; body?: string };
 		const body = md.body ?? "";
 		return {

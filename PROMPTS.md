@@ -85,3 +85,13 @@ Result: `POST /admin/history/reset` (bearer-token protected) deletes all inciden
 > Continue with the proposed order of work. For audit fixes just fix prompt injection and audit items 1 & 2. The remainder just note in the README as known limitations for now.
 
 Result: plan reviewed first, then implemented. `src/ai.ts` (timeouts, retries with backoff, safe error messages), stream interruption handling and per-step workflow policies, `src/limits.ts` plus `ratelimits` bindings (per-IP 429s on `/agents/*` and `/mock/*`, per-message limit and 8 KB cap in the agent, UI error banner and byte counter), `src/prompt-safety.ts` (sanitizing, untrusted delimiters, report validation), incident ownership and input cleaning for the shared history. Remaining audit findings are documented as known limitations in the README.
+
+## 14. Data audit and richer seed data
+
+> Let's think through the seed data in our endpoints and our mock runbooks. The goal is adequate variety and detail to demonstrate a legitimately functioning MVP. Audit that data, then let me know the various categories we are able to classify.
+
+Result: audit found static health data that contradicted most incident types, no relevance cutoff on runbook retrieval, runbook gaps, classifier/seed category mismatches, and thin seed data.
+
+> Yes, implement the recommended runbook improvements and new additions. Add a minimum score cutoff. Make mock health vary by incident with richer field data relevant to the situation. Expand the seed incidents to have at least 2 per category and service. Then add to the smoke script or a new test script a test that runs through each potential category and ensures proper matching.
+
+Result: 5 new runbooks (12 total); minimum score cutoff 0.65 calibrated on 24 relevant and 5 unrelated queries; mock health scenario per runbook with situation-specific metrics, chosen from the matched runbook; 22 seed incidents (every category and service at least twice) with timelines and runbook links, synced on startup without wiping real history; classifier category guidance; `npm run test:categories` (15 cases) plus unit tests for coverage, scenarios and the cutoff.

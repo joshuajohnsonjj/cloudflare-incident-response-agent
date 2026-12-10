@@ -20,6 +20,7 @@ export interface HealthResult {
 	errorRate?: number;
 	lastDeploy?: string;
 	notes?: string;
+	metrics?: Record<string, string | number>;
 	error?: string;
 }
 
@@ -32,6 +33,8 @@ export interface SimilarSummary {
 	root_cause: string;
 	resolution: string;
 	score: number;
+	runbook_id?: string;
+	timeline?: string;
 }
 
 export interface Evidence {

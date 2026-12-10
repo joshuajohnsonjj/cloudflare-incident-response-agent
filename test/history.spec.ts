@@ -9,9 +9,8 @@ const row = (o: Partial<IncidentRow> & { id: string }): IncidentRow => ({
 });
 
 describe("seed incidents", () => {
-	it("has 8-10 entries with root cause and resolution", () => {
-		expect(SEED_INCIDENTS.length).toBeGreaterThanOrEqual(8);
-		expect(SEED_INCIDENTS.length).toBeLessThanOrEqual(10);
+	it("has 20+ entries with root cause and resolution", () => {
+		expect(SEED_INCIDENTS.length).toBeGreaterThanOrEqual(20);
 		for (const s of SEED_INCIDENTS) {
 			expect(s.root_cause).toBeTruthy();
 			expect(s.resolution).toBeTruthy();

@@ -104,3 +104,9 @@ button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-
 .error-banner { margin: 0 12px 8px; padding: 8px 12px; border-radius: 8px; background: #fdecea; color: #8a1c14; border: 1px solid #f5c2bd; font-size: 13px; }
 .counter { align-self: center; font-size: 12px; color: #6b7280; margin-right: 8px; }
 .counter.over { color: #b42318; font-weight: 600; }
+
+.health-detail td { padding: 0 6px 8px; border-top: 0; color: var(--muted); }
+.health-detail p { margin: 0 0 4px; font-size: 12.5px; }
+.metrics { display: flex; flex-wrap: wrap; gap: 4px; }
+.metric { font-size: 11.5px; padding: 1px 7px; border-radius: 6px; background: var(--bg); border: 1px solid var(--border); }
+.metric b { font-weight: 600; margin-right: 3px; }
