@@ -18,6 +18,7 @@ This is an MVP that demonstrates the flow end to end. It is not a production sys
 - [How a request flows](#how-a-request-flows)
 - [The investigation workflow](#the-investigation-workflow)
 - [Data model and state](#data-model-and-state)
+- [Incident categories](#incident-categories)
 - [Project layout](#project-layout)
 - [Prerequisites](#prerequisites)
 - [Setup](#setup)
@@ -169,6 +170,27 @@ CREATE TABLE incidents (
   report, error
 }
 ```
+
+## Incident categories
+
+The classifier (Llama 3.3, JSON schema output, validated with zod) assigns every message one of these, plus a severity and the affected services.
+
+| Category | Covers | Runbooks | Mock health scenarios |
+|---|---|---|---|
+| `database` | Connections, slow queries, locks, replication | `db-connection-exhaustion`, `slow-queries-lock-contention` | `orders-db` pool saturated, or lock waiters |
+| `network` | TLS or certificate problems, DNS, connectivity, resets | `tls-cert-expiry`, `dns-resolution-failure` | `notifications` down on an expired cert, or DNS failures across callers |
+| `deploy` | Started after a release, rollout, or config or secret change; crash loops and failed startup | `high-5xx-after-deploy`, `config-error-crashloop` | `payments-api` 5xx after a release, or `auth-api` crash looping |
+| `capacity` | Disk full, memory and OOM, queue backlog, cache stampede, saturation | `disk-full`, `memory-leak-oom`, `queue-backlog`, `cache-stampede` | read-only `orders-db`, OOMKilled `search`, deep `notifications` queue, collapsed cache hit rate |
+| `dependency` | Outage, throttling or slowness in a third-party or upstream provider | `upstream-dependency-outage` | `payments-api` timing out on the card processor |
+| `application` | Bugs or slowness inside a running service, abusive traffic such as credential stuffing | `high-latency-on-auth` | `auth-api` slow with a cold JWKS cache |
+| `unknown` | Not an incident, or the cause is unclear. Also the fallback if the model fails | none | `healthy` |
+
+- **Severity:** `SEV1` (customer-facing outage or data loss), `SEV2` (major degradation), `SEV3` (minor or contained).
+- **Services:** only `auth-api`, `payments-api`, `orders-db`, `search` and `notifications`. Anything else the model names is dropped.
+- **Not an incident:** greetings and general questions get `isIncident: false`, a short reply, and no investigation.
+- **Fail open:** if the model call fails or returns unusable output, the message is treated as `unknown`, `SEV3`, with no services, and still investigated.
+
+Category drives precedent matching (a category match is worth 5 points) and the guide in the classifier prompt (`src/classify.ts`) keeps the boundaries consistent with the seed data, for example certificate and DNS problems are `network`, queue lag is `capacity`, and a startup config failure is `deploy`, not `application`. The categories are the single list in `src/classify.ts`. To add one, add it there, add a runbook, a mock health scenario (same id as the runbook), at least two seed incidents and a case in `scripts/categories.mjs`; the unit tests fail until each exists.
 
 ## Project layout
 
@@ -324,13 +346,36 @@ It prints `PASS` or a specific failure. It warns, but does not fail, if no runbo
 
 ### Category matching test
 
+Checks that each kind of incident is classified, matched to the right runbook, shown matching health evidence, and linked to precedent. It runs against a live server because it uses the real model, Vectorize and workflow.
+
 ```bash
-npm run test:categories                              # local dev server on :8787
+npm run test:categories                                     # local dev server on :8787
 npm run test:categories -- https://<your-worker>.workers.dev
-npm run test:categories -- http://localhost:8787 dns,disk   # only matching cases
+npm run test:categories -- http://localhost:8787 dns,disk   # only cases whose name contains one of these
 ```
 
-It sends 15 realistic messages to a running server: one for each of the 12 runbooks, two non-incidents (which must not start an investigation) and one incident no runbook covers (which must show no runbook and a healthy system). For each incident it asserts the category, a classified service, the top runbook, that an expected service is degraded or down in the health evidence, that a precedent in the same category was found, and that the report has a Next steps section. It uses real model calls (about 3 per case), so it takes a couple of minutes and can occasionally flag a classifier miss; rerun to see if it is stable.
+It opens a separate chat session per case (4 at a time), sends one realistic message, waits for the investigation to finish, and prints one line per case. Exit code is 1 if any case fails. It takes a couple of minutes and about 3 model calls per case.
+
+| Case | Expected category | Expected top runbook | Must show as degraded or down |
+|---|---|---|---|
+| `db-connection-exhaustion` | database | db-connection-exhaustion | orders-db |
+| `slow-queries-lock-contention` | database | slow-queries-lock-contention | orders-db |
+| `high-5xx-after-deploy` | deploy | high-5xx-after-deploy | payments-api |
+| `config-error-crashloop` | deploy | config-error-crashloop | auth-api |
+| `high-latency-on-auth` | application | high-latency-on-auth | auth-api |
+| `tls-cert-expiry` | network | tls-cert-expiry | notifications |
+| `dns-resolution-failure` | network | dns-resolution-failure | auth-api, payments-api or notifications |
+| `queue-backlog` | capacity | queue-backlog | notifications |
+| `cache-stampede` | capacity | cache-stampede | search or orders-db |
+| `disk-full` | capacity | disk-full | orders-db |
+| `memory-leak-oom` | capacity | memory-leak-oom | search |
+| `upstream-dependency-outage` | dependency | upstream-dependency-outage | payments-api |
+| `not-incident-greeting`, `not-incident-question` | no investigation starts | | |
+| `no-runbook-match` (GPU quota) | investigated, no runbook | none | everything healthy |
+
+For each incident case it asserts: the investigation completes; the category matches; at least one expected service was classified; the top runbook is the expected one (or none); an expected service shows degraded or down in the health evidence (so the evidence fits the story); a past incident in the same category was cited as precedent; and the report has a Next steps section.
+
+Limits: it is a regression check with one phrasing per category, not a labelled evaluation set, and the model is not deterministic, so a failure on a borderline case is worth rerunning before changing prompts. All cases passed against the deployed Worker when this was added.
 
 ### Manual checks
 
