@@ -219,6 +219,14 @@ Create the Vectorize index once per Cloudflare account:
 npx wrangler vectorize create incident-runbooks --dimensions=768 --metric=cosine
 ```
 
+Create a local admin token. The `/admin/*` routes (runbook seeding and debugging helpers) require it, and they stay disabled until it is set:
+
+```bash
+cp .dev.vars.example .dev.vars
+```
+
+Then replace the placeholder in `.dev.vars` with a long random value (for example the output of `openssl rand -hex 32`). `.dev.vars` is git-ignored; never commit it.
+
 If npm prints `allow-scripts` warnings for `esbuild` or `workerd`, run `npm approve-scripts` and allow them if local dev complains about a missing binary.
 
 ## Local development
@@ -234,7 +242,8 @@ Open <http://localhost:8787>.
 Seed the runbooks into Vectorize. Do this once after creating the index, and again after editing any runbook (run `npm run build:runbooks` first):
 
 ```bash
-curl -X POST http://localhost:8787/admin/seed
+export ADMIN_TOKEN=$(grep '^ADMIN_TOKEN=' .dev.vars | cut -d= -f2)
+curl -X POST http://localhost:8787/admin/seed -H "Authorization: Bearer $ADMIN_TOKEN"
 ```
 
 Vectorize is eventually consistent: new vectors can take **2 to 3 minutes** to become searchable. Until then, runbook search returns an empty list and the investigation still completes without runbooks. Check readiness with:
@@ -289,6 +298,7 @@ npm test
 | `test/history.spec.ts` | Seed contents and similarity ranking |
 | `test/history-store.spec.ts` | The real shared `IncidentHistory` Durable Object: seeded on first use, resolving an incident makes it precedent, unknown id returns false |
 | `test/mock-services.spec.ts` | Health endpoints, scenarios, unknown service, deploy dates are recent |
+| `test/auth.spec.ts` | Admin bearer-token auth (missing, wrong and malformed tokens, fail-closed when unconfigured, every admin route and method), and the `/health` payload |
 | `test/runbooks.spec.ts` | Runbook data integrity |
 | `test/report.spec.ts` | Report prompt contents and the fallback report |
 
@@ -315,8 +325,14 @@ It prints `PASS` or a specific failure. It warns, but does not fail, if no runbo
 curl http://localhost:8787/mock/services
 curl http://localhost:8787/mock/services/orders-db/health
 curl "http://localhost:8787/mock/services/orders-db/health?scenario=healthy"
-curl -X POST http://localhost:8787/admin/classify -d '{"description":"auth-api p99 latency 4s since the last deploy"}'
-curl "http://localhost:8787/admin/runbooks?q=too%20many%20connections"
+curl http://localhost:8787/health
+```
+
+The `/admin/*` helpers need the token from [Local development](#local-development) (`export ADMIN_TOKEN=...`):
+
+```bash
+curl -X POST http://localhost:8787/admin/classify -H "Authorization: Bearer $ADMIN_TOKEN" -d '{"description":"auth-api p99 latency 4s since the last deploy"}'
+curl "http://localhost:8787/admin/runbooks?q=too%20many%20connections" -H "Authorization: Bearer $ADMIN_TOKEN"
 ```
 
 Mock scenarios (`?scenario=`): default and `degraded` (orders-db and payments-api degraded), `healthy` (everything healthy), `outage` (orders-db and payments-api down). The workflow does not pass a scenario, so investigations always see the default.
@@ -342,14 +358,14 @@ curl http://localhost:8787/cdn-cgi/local/explorer/api/workflows/investigation-wo
 |---|---|
 | `GET /` | The UI (static assets) |
 | `WS /agents/triage-agent/:session` | Agent connection: chat, state sync, RPC |
-| `GET /health` | Liveness check |
+| `GET /health` | Liveness check; returns `{"ok": true}` |
 | `GET /mock/services` | List mock services |
 | `GET /mock/services/:name/health[?scenario=]` | Mock health check |
-| `POST /admin/seed` | Embed runbooks and upsert into Vectorize |
-| `GET /admin/runbooks?q=` | Search runbooks (debugging) |
-| `POST /admin/classify` | Classify a description (debugging) |
+| `POST /admin/seed` | Embed runbooks and upsert into Vectorize (**auth required**) |
+| `GET /admin/runbooks?q=` | Search runbooks, for debugging (**auth required**) |
+| `POST /admin/classify` | Classify a description, for debugging (**auth required**) |
 
-The `/admin/*` routes are unauthenticated. They are fine for a demo and must be protected before any real use.
+Every route under `/admin` requires `Authorization: Bearer <ADMIN_TOKEN>`. The check runs before routing, so unknown `/admin/*` paths and any HTTP method get `401` without a valid token. If `ADMIN_TOKEN` is not configured the routes return `503` (fail closed) instead of being left open. The token is compared in constant time. The chat WebSocket and the `/mock/*` routes are public, as they are in a real deployment of this kind of demo; see [Limitations](#limitations).
 
 ## Deployment
 
@@ -363,10 +379,16 @@ npx wrangler vectorize create incident-runbooks --dimensions=768 --metric=cosine
 npm run deploy
 ```
 
-Seed the runbooks against the deployed URL and wait a few minutes for indexing:
+Set the admin token as a secret on the deployed Worker (the value is read from stdin, so it is not echoed):
 
 ```bash
-curl -X POST https://<your-worker>.workers.dev/admin/seed
+grep '^ADMIN_TOKEN=' .dev.vars | cut -d= -f2 | npx wrangler secret put ADMIN_TOKEN
+```
+
+Or generate a different production-only token and paste it when prompted by `npx wrangler secret put ADMIN_TOKEN`. Seed the runbooks against the deployed URL (skip if the index is already seeded) and wait a few minutes for indexing:
+
+```bash
+curl -X POST https://<your-worker>.workers.dev/admin/seed -H "Authorization: Bearer $ADMIN_TOKEN"
 ```
 
 Then run `npm run smoke -- https://<your-worker>.workers.dev`.
@@ -376,7 +398,7 @@ Configuration notes:
 - The `SELF` service binding in `wrangler.jsonc` points at the Worker's own name (`incident-triage-agent`). If you rename the Worker, change both.
 - The mock health URL base is, in order: `vars.MOCK_BASE_URL` (optional override), the origin the engineer connected through, then `http://localhost:8787`. With the `SELF` binding the host is not used for routing, so the default works unchanged.
 - Migrations are append-only: `v1` creates `TriageAgent`, `v2` creates `IncidentHistory`. Add new tags for later changes; never edit old ones.
-- **The deployed path has not been tested.** Everything above was verified locally with `wrangler dev` against real Workers AI and Vectorize.
+- The deployed Worker was verified with `npm run smoke` against its public URL, including the `SELF` binding and shared history.
 
 ## Design notes and gotchas
 
@@ -392,7 +414,7 @@ Configuration notes:
 ## Limitations
 
 - **Mock data.** Service health is static JSON, and the runbooks and seed incidents are invented. Nothing connects to real monitoring.
-- **No auth.** `/admin/*` routes and agent sessions are open. There is no multi-tenant isolation or rate limiting.
+- **Limited auth.** Only `/admin/*` is protected. The chat agent and `/mock/*` routes are open, so anyone with the URL can start investigations and use your Workers AI quota. There is no user identity, multi-tenant isolation or rate limiting.
 - **Classifier accuracy.** Llama 3.3 sometimes picks `application` where `deploy` fits, or misses a secondary service. The `isIncident` flag and the fallback keep the flow working, but categories are not authoritative.
 - **Simple similarity.** Precedent matching uses service overlap, category and recency, not embeddings.
 - **Suggestions only.** The agent recommends actions and never runs them.

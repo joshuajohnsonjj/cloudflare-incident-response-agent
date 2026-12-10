@@ -57,3 +57,17 @@ Result: Vite + React UI in `ui/` (builds into `public/`): chat pane, live invest
 > Fix the encountered issues, then write a detailed README with architecture diagram as well as local dev/test instructions.
 
 Result: incident history moved into a shared `IncidentHistory` Durable Object (shared across sessions); readable incident ids and labels; workflow health calls go through a `SELF` service binding with request-origin fallback; react-markdown lazy-loaded; `public/` git-ignored; UI tolerates older saved state; test transform fixed for decorators; `npm run smoke` end-to-end script; `README.md` with Mermaid diagrams.
+
+## 10. Git, push, deploy
+
+> Init git and push current work to remote https://github.com/joshuajohnsonjj/cloudflare-incident-response-agent.git
+
+> Yes, deploy
+
+Result: repository initialised and pushed; Worker deployed to Cloudflare and smoke-tested against the public URL.
+
+## 11. Admin auth and /health
+
+> We need to auth protect the admin routes. Correct /health endpoint to return expected json payload.
+
+Result: `/admin/*` requires `Authorization: Bearer <ADMIN_TOKEN>` (constant-time compare, fails closed with 503 if unset, checked before routing); `ADMIN_TOKEN` set as a Worker secret and in git-ignored `.dev.vars`; `/health` added to `run_worker_first` so it returns JSON instead of the SPA fallback; auth/routing tests; README updated.

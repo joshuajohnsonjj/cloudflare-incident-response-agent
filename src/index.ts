@@ -2,6 +2,7 @@ import { routeAgentRequest } from "agents";
 import { classifyIncident } from "./classify";
 import { searchRunbooks, seedRunbooks } from "./runbooks";
 import { handleMockRequest } from "./mock-services";
+import { isAdminPath, requireAdmin } from "./auth";
 
 export { TriageAgent } from "./agent";
 export { IncidentHistory } from "./history-store";
@@ -11,9 +12,13 @@ export default {
 	async fetch(request: Request, env: Env): Promise<Response> {
 		const url = new URL(request.url);
 
-		// Phase 4: /mock/services/:name/health
-		// Phase 5: POST /admin/seed (embed runbooks into Vectorize)
 		if (url.pathname === "/health") return Response.json({ ok: true });
+
+		// Everything under /admin requires the ADMIN_TOKEN bearer token (checked before routing).
+		if (isAdminPath(url.pathname)) {
+			const denied = await requireAdmin(request, env);
+			if (denied) return denied;
+		}
 
 		const mock = handleMockRequest(request);
 		if (mock) return mock;
