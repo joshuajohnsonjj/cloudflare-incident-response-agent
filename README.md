@@ -1,6 +1,6 @@
 # Incident Triage Agent
 
-An AI on-call assistant built on Cloudflare. An engineer pastes an error or describes a production problem in a chat UI. The agent classifies it with Llama 3.3, then runs a durable multi-step investigation: it searches runbooks (Vectorize), checks service health (mock endpoints), looks up similar past incidents (SQL), and writes a report with ranked next steps. When the engineer records what actually fixed the problem, that outcome becomes precedent for future incidents.
+An AI on-call assistant built on Cloudflare. Live demo available [here](https://incident-triage-agent.joshuajohnsonjj38.workers.dev/). An engineer pastes an error or describes a production problem in a chat UI. The agent classifies it with Llama 3.3, then runs a durable multi-step investigation: it searches runbooks (Vectorize), checks service health (mock endpoints), looks up similar past incidents (SQL), and writes a report with ranked next steps. When the engineer records what actually fixed the problem, that outcome becomes precedent for future incidents.
 
 This is an MVP that demonstrates the flow end to end. It is not a production system. See [Limitations](#limitations).
 
